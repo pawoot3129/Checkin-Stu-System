@@ -62,7 +62,14 @@ export default function CheckAttendancePage() {
                     getDocs(collection(db, "students")),
                     getDocs(collection(db, "classrooms"))
                 ]);
-                
+
+                const actData = actSnap.exists() ? actSnap.data() : {};
+                const userEmailLower = (user.email || '').trim().toLowerCase();
+                const responsibleEmailLower = (actData.responsibleEmail || '').trim().toLowerCase();
+                const isAssignedResponsible =
+                    Boolean(actData.checkAllClassrooms) &&
+                    (userData.role === 'admin' || (responsibleEmailLower && userEmailLower === responsibleEmailLower));
+
                 const assignedClasses = userData.assignedClasses || userData.classes || [];
                 const assignedClassesTrimmed = assignedClasses.map(c => String(c).trim().toLowerCase());
 
@@ -72,14 +79,12 @@ export default function CheckAttendancePage() {
                         name: d.data().className || d.id
                     }))
                     .filter(c => {
-                        if (userData.role === 'admin' || assignedClassesTrimmed.length === 0) return true;
+                        if (isAssignedResponsible || userData.role === 'admin' || assignedClassesTrimmed.length === 0) return true;
                         return assignedClassesTrimmed.includes(c.id.trim().toLowerCase()) || 
                                assignedClassesTrimmed.includes(c.name.trim().toLowerCase()) ||
                                assignedClassesTrimmed.some(ac => c.name.trim().toLowerCase().includes(ac) || ac.includes(c.name.trim().toLowerCase()));
                     })
                     .sort((a, b) => a.name.localeCompare(b.name, 'th'));
-
-                const actData = actSnap.exists() ? actSnap.data() : {};
 
                 setData({
                     name: actData.activityName || actData.name || "กิจกรรมหลัก",
