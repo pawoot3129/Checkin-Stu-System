@@ -67,22 +67,20 @@ export default function DailySummaryPageFinal() {
             
             const attMap = {};
             let holidayNoteFound = '';
-            let totalCheckedCount = 0;
             let holidayStatusCount = 0;
 
             attSnap.docs.forEach(d => {
                 const data = d.data();
                 attMap[data.studentId] = data.status;
-                totalCheckedCount++;
                 if (data.status === 'วันหยุด') {
                     holidayStatusCount++;
-                    if (data.holidayNote) {
+                    if (data.holidayNote && !holidayNoteFound) {
                         holidayNoteFound = data.holidayNote;
                     }
                 }
             });
 
-            const isHolidayDay = holidayStatusCount > 0 && (holidayStatusCount >= totalCheckedCount * 0.5);
+            const isHolidayDay = holidayStatusCount > 0;
 
             const classSnap = await getDocs(query(collection(db, "classrooms"), orderBy("className")));
             const summary = {};
@@ -109,8 +107,10 @@ export default function DailySummaryPageFinal() {
 
             Object.keys(summary).forEach(className => {
                 const statuses = classStatuses[className] || [];
-                const isSpecial = className.includes('ทวิภาคี') || 
-                                (statuses.length > 0 && statuses.every(s => s === 'ฝึกงาน' || s === 'ทวิภาคี'));
+                const isSpecial = !isHolidayDay && (
+                    className.includes('ทวิภาคี') || 
+                    (statuses.length > 0 && statuses.every(s => s === 'ฝึกงาน' || s === 'ทวิภาคี'))
+                );
                 summary[className].isInternshipOrDual = isSpecial;
             });
 
@@ -123,6 +123,10 @@ export default function DailySummaryPageFinal() {
                 
                 if (isMale) data.totalM++; else data.totalF++;
                 data.totalSum++;
+
+                if (isHolidayDay || status === 'วันหยุด') {
+                    return;
+                }
 
                 if (data.isInternshipOrDual) {
                     if (isMale) data.presentM++; else data.presentF++;
@@ -204,6 +208,33 @@ export default function DailySummaryPageFinal() {
             });
     };
 
+    const HolidayBanner = () => (
+        <div
+            style={{
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%) rotate(-18deg)',
+                zIndex: 10,
+                width: '78%',
+                backgroundColor: 'rgba(255, 255, 255, 0.92)',
+                border: '3px solid #b91c1c',
+                padding: '18px 24px',
+                textAlign: 'center',
+                boxShadow: '0 10px 25px rgba(0,0,0,0.2)',
+                borderRadius: '10px',
+                pointerEvents: 'none'
+            }}
+        >
+            <h3 style={{ fontSize: '20px', fontWeight: 'bold', color: '#b91c1c', marginBottom: '4px', letterSpacing: '1.5px' }}>
+                วันหยุดราชการ / วันหยุดพิเศษ
+            </h3>
+            <p style={{ fontSize: '15px', color: '#0f172a', fontWeight: '700', margin: 0 }}>
+                {reportData.holidayNote}
+            </p>
+        </div>
+    );
+
     return (
         <div className="min-h-screen bg-gray-950 text-white p-6">
             <style jsx global>{`
@@ -262,20 +293,10 @@ export default function DailySummaryPageFinal() {
                 </div>
 
                 {reportData && (
-                    <div id="printable-area" className="bg-white text-black p-6 shadow-2xl relative">
-                        {reportData.isHoliday && (
-                            <div style={{ position: 'absolute', top: '55%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 10, width: '60%', backgroundColor: '#ffffff', border: '3px solid #1e293b', padding: '22px 28px', textAlign: 'center', boxShadow: '0 10px 25px rgba(0,0,0,0.3)', borderRadius: '8px' }}>
-                                <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#b91c1c', marginBottom: '6px', letterSpacing: '1px' }}>
-                                    [ ประกาศวันหยุด / วันสำคัญ ]
-                                </h3>
-                                <p style={{ fontSize: '15px', color: '#0f172a', fontWeight: '600', margin: 0 }}>
-                                    {reportData.holidayNote}
-                                </p>
-                            </div>
-                        )}
-
+                    <div id="printable-area" className="bg-white text-black p-6 shadow-2xl relative overflow-hidden">
                         {printMode === 'merged' ? (
-                            <div className="w-full">
+                            <div className="w-full relative">
+                                {reportData.isHoliday && <HolidayBanner />}
                                 <Header title="สรุปสถิติประจำวัน" />
                                 <table className="w-full border-collapse border border-black text-center print-table text-[10px] mb-3">
                                     <thead>
@@ -300,7 +321,8 @@ export default function DailySummaryPageFinal() {
                             </div>
                         ) : (
                             ['ปวช', 'ปวส'].map((type, idx) => (
-                                <div key={type} className={`w-full ${idx === 0 ? 'page-break' : ''}`}>
+                                <div key={type} className={`w-full relative ${idx === 0 ? 'page-break' : ''}`}>
+                                    {reportData.isHoliday && <HolidayBanner />}
                                     <Header title={`สรุปสถิติประจำวัน (${type})`} />
                                     <table className="w-full border-collapse border border-black text-center print-table text-[10px] mb-3">
                                         <thead>
