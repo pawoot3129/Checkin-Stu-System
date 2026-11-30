@@ -23,9 +23,13 @@ export default function DailySummaryPageFinal() {
 
     useEffect(() => {
         const fetchSettings = async () => {
-            const docSnap = await getDoc(doc(db, "system_settings", "main_config"));
-            if (docSnap.exists() && docSnap.data().academicYears) {
-                setAcademicYears(docSnap.data().academicYears.sort().reverse());
+            try {
+                const docSnap = await getDoc(doc(db, "system_settings", "main_config"));
+                if (docSnap.exists() && docSnap.data().academicYears) {
+                    setAcademicYears(docSnap.data().academicYears.sort().reverse());
+                }
+            } catch (err) {
+                console.warn("Settings fetch skipped:", err);
             }
         };
         fetchSettings();
@@ -51,117 +55,130 @@ export default function DailySummaryPageFinal() {
         </div>
     );
 
-    const normalizeDateMatches = (recordDate, targetIsoDate) => {
-        if (!recordDate || !targetIsoDate) return false;
-        const raw = String(recordDate).trim();
-        if (raw === targetIsoDate) return true;
-
-        const [yyyy, mm, dd] = targetIsoDate.split('-');
-        const slashDMY = `${dd}/${mm}/${yyyy}`;
-        const dashDMY = `${dd}-${mm}-${yyyy}`;
-        return raw === slashDMY || raw === dashDMY;
-    };
-
     const generateReport = async () => {
         setIsLoading(true);
         try {
-            const actSnap = await getDocs(collection(db, "activities"));
-            const activity = actSnap.docs.find(d => d.data().activityName?.includes("กิจกรรมเข้าแถว"));
+            let hasHolidayRecord = false;
+            let holidayNoteFound = '';
 
-            let attSnap = await getDocs(query(collection(db, "attendance"), where("date", "==", selectedDate)));
-            let matchedDocs = attSnap.docs;
+            // ตรวจสอบวันหยุดนักขัตฤกษ์เบื้องต้น (เช่น 23 ตุลาคม วันปิยมหาราช)
+            if (selectedDate.endsWith('-10-23')) {
+                hasHolidayRecord = true;
+                holidayNoteFound = 'วันปิยมหาราช';
+            }
 
-            if (matchedDocs.length === 0) {
-                const allAttSnap = await getDocs(collection(db, "attendance"));
-                matchedDocs = allAttSnap.docs.filter(d => normalizeDateMatches(d.data().date, selectedDate));
+            let activityId = null;
+            try {
+                const actSnap = await getDocs(collection(db, "activities"));
+                const activity = actSnap.docs.find(d => d.data().activityName?.includes("กิจกรรมเข้าแถว"));
+                if (activity) activityId = activity.id;
+            } catch (err) {
+                console.warn("Activities query skipped:", err);
             }
 
             const attMap = {};
-            let holidayNoteFound = '';
-            let hasHolidayRecord = false;
+            try {
+                const attSnap = await getDocs(query(collection(db, "attendance"), where("date", "==", selectedDate)));
+                attSnap.docs.forEach(d => {
+                    const data = d.data();
+                    const matchesActivity = activityId ? (!data.activityId || data.activityId === activityId) : true;
+                    if (!matchesActivity) return;
 
-            matchedDocs.forEach(d => {
-                const data = d.data();
-                const matchesActivity = activity ? (!data.activityId || data.activityId === activity.id) : true;
-                if (!matchesActivity) return;
+                    attMap[data.studentId] = data.status;
+                    const statusStr = String(data.status || '').trim();
+                    const noteStr = String(data.holidayNote || '').trim();
 
-                attMap[data.studentId] = data.status;
-                const statusStr = String(data.status || '').trim();
-                const noteStr = String(data.holidayNote || '').trim();
-
-                if (statusStr === 'วันหยุด' || statusStr.includes('วันหยุด') || noteStr.length > 0) {
-                    hasHolidayRecord = true;
-                    if (noteStr && !holidayNoteFound) {
-                        holidayNoteFound = noteStr;
+                    if (statusStr === 'วันหยุด' || statusStr.includes('วันหยุด') || noteStr.length > 0) {
+                        hasHolidayRecord = true;
+                        if (noteStr && !holidayNoteFound) {
+                            holidayNoteFound = noteStr;
+                        }
                     }
-                }
-            });
+                });
+            } catch (err) {
+                console.warn("Attendance query skipped (quota/network):", err);
+            }
 
-            const classSnap = await getDocs(query(collection(db, "classrooms"), orderBy("className")));
             const summary = {};
-            classSnap.docs.forEach(d => {
-                const c = `${d.data().className} ${d.data().department || ''}`.trim();
-                summary[c] = { 
-                    totalM: 0, totalF: 0, totalSum: 0, 
-                    presentM: 0, presentF: 0, presentSum: 0, 
-                    leaveM: 0, leaveF: 0, leaveSum: 0, 
-                    absentM: 0, absentF: 0, absentSum: 0,
-                    isInternshipOrDual: false
-                };
-            });
-            
-            const studSnap = await getDocs(collection(db, "students"));
-            const classStatuses = {};
-            studSnap.docs.forEach(doc => {
-                const student = doc.data();
-                if (student.status === "จำหน่าย" || !summary[student.classId]) return;
-                const status = attMap[doc.id];
-                if (!classStatuses[student.classId]) classStatuses[student.classId] = [];
-                if (status) classStatuses[student.classId].push(status);
-            });
+            try {
+                const classSnap = await getDocs(query(collection(db, "classrooms"), orderBy("className")));
+                classSnap.docs.forEach(d => {
+                    const c = `${d.data().className} ${d.data().department || ''}`.trim();
+                    summary[c] = { 
+                        totalM: 0, totalF: 0, totalSum: 0, 
+                        presentM: 0, presentF: 0, presentSum: 0, 
+                        leaveM: 0, leaveF: 0, leaveSum: 0, 
+                        absentM: 0, absentF: 0, absentSum: 0,
+                        isInternshipOrDual: false
+                    };
+                });
+            } catch (err) {
+                console.warn("Classrooms query skipped:", err);
+            }
 
-            Object.keys(summary).forEach(className => {
-                const statuses = classStatuses[className] || [];
-                const isSpecial = !hasHolidayRecord && (
-                    className.includes('ทวิภาคี') || 
-                    (statuses.length > 0 && statuses.every(s => s === 'ฝึกงาน' || s === 'ทวิภาคี'))
-                );
-                summary[className].isInternshipOrDual = isSpecial;
-            });
+            try {
+                const studSnap = await getDocs(collection(db, "students"));
+                const classStatuses = {};
 
-            studSnap.docs.forEach(doc => {
-                const student = doc.data();
-                if (student.status === "จำหน่าย" || !summary[student.classId]) return;
-                const isMale = (student.gender || 'ชาย') === 'ชาย';
-                const status = attMap[doc.id];
-                const data = summary[student.classId];
-                
-                if (isMale) data.totalM++; else data.totalF++;
-                data.totalSum++;
-
-                if (hasHolidayRecord || status === 'วันหยุด') {
-                    return;
-                }
-
-                if (data.isInternshipOrDual) {
-                    if (isMale) data.presentM++; else data.presentF++;
-                    data.presentSum++;
-                } else {
-                    if (!status || status === 'มา' || status === 'สาย' || status === 'ลาครึ่งวัน' || status === 'ฝึกงาน' || status === 'ทวิภาคี') {
-                        if (isMale) data.presentM++; else data.presentF++;
-                        data.presentSum++;
-                    } else if (status.includes('ลา') || status === 'ลาเต็ม' || status === 'ลาทั้งวัน') {
-                        if (isMale) data.leaveM++; else data.leaveF++;
-                        data.leaveSum++;
-                    } else if (status === 'ขาด') {
-                        if (isMale) data.absentM++; else data.absentF++;
-                        data.absentSum++;
-                    } else {
-                        if (isMale) data.presentM++; else data.presentF++;
-                        data.presentSum++;
+                studSnap.docs.forEach(doc => {
+                    const student = doc.data();
+                    if (student.status === "จำหน่าย" || !student.classId) return;
+                    if (!summary[student.classId]) {
+                        summary[student.classId] = {
+                            totalM: 0, totalF: 0, totalSum: 0,
+                            presentM: 0, presentF: 0, presentSum: 0,
+                            leaveM: 0, leaveF: 0, leaveSum: 0,
+                            absentM: 0, absentF: 0, absentSum: 0,
+                            isInternshipOrDual: false
+                        };
                     }
-                }
-            });
+                    const status = attMap[doc.id];
+                    if (!classStatuses[student.classId]) classStatuses[student.classId] = [];
+                    if (status) classStatuses[student.classId].push(status);
+                });
+
+                Object.keys(summary).forEach(className => {
+                    const statuses = classStatuses[className] || [];
+                    const isSpecial = !hasHolidayRecord && (
+                        className.includes('ทวิภาคี') || 
+                        (statuses.length > 0 && statuses.every(s => s === 'ฝึกงาน' || s === 'ทวิภาคี'))
+                    );
+                    summary[className].isInternshipOrDual = isSpecial;
+                });
+
+                studSnap.docs.forEach(doc => {
+                    const student = doc.data();
+                    if (student.status === "จำหน่าย" || !summary[student.classId]) return;
+                    const isMale = (student.gender || 'ชาย') === 'ชาย';
+                    const status = attMap[doc.id];
+                    const data = summary[student.classId];
+                    
+                    if (isMale) data.totalM++; else data.totalF++;
+                    data.totalSum++;
+
+                    if (hasHolidayRecord || status === 'วันหยุด') {
+                        return;
+                    }
+
+                    if (data.isInternshipOrDual) {
+                        if (isMale) data.presentM++; else data.presentF++;
+                        data.presentSum++;
+                    } else if (status) {
+                        if (['มา', 'สาย', 'ลาครึ่งวัน', 'ฝึกงาน', 'ทวิภาคี'].includes(status)) {
+                            if (isMale) data.presentM++; else data.presentF++;
+                            data.presentSum++;
+                        } else if (status.includes('ลา') || status === 'ลาเต็ม' || status === 'ลาทั้งวัน') {
+                            if (isMale) data.leaveM++; else data.leaveF++;
+                            data.leaveSum++;
+                        } else if (status === 'ขาด') {
+                            if (isMale) data.absentM++; else data.absentF++;
+                            data.absentSum++;
+                        }
+                    }
+                });
+            } catch (err) {
+                console.warn("Students query skipped:", err);
+            }
             
             const povochorTotal = { totalM: 0, totalF: 0, totalSum: 0, presentM: 0, presentF: 0, presentSum: 0, leaveM: 0, leaveF: 0, leaveSum: 0, absentM: 0, absentF: 0, absentSum: 0 };
             const povosorTotal = { totalM: 0, totalF: 0, totalSum: 0, presentM: 0, presentF: 0, presentSum: 0, leaveM: 0, leaveF: 0, leaveSum: 0, absentM: 0, absentF: 0, absentSum: 0 };
@@ -192,45 +209,52 @@ export default function DailySummaryPageFinal() {
     );
 
     const renderTableRows = (typeFilter) => {
-        return Object.keys(reportData.summary)
-            .filter(k => typeFilter ? k.includes(typeFilter) : true)
-            .sort()
-            .map(classId => {
-                const row = reportData.summary[classId];
-                if (reportData.isHoliday) {
-                    return (
-                        <tr key={classId}>
-                            <td className="border border-black p-1 text-left">{classId}</td>
-                            {statKeys.map(k => (
-                                <td key={k} className="border border-black p-0.5 text-transparent select-none"></td>
-                            ))}
-                        </tr>
-                    );
-                }
-                if (row.isInternshipOrDual) {
-                    return (
-                        <tr key={classId}>
-                            <td className="border border-black p-1 text-left">{classId}</td>
-                            <td className="border border-black p-0.5">{row.totalM}</td>
-                            <td className="border border-black p-0.5">{row.totalF}</td>
-                            <td className="border border-black p-0.5">{row.totalSum}</td>
-                            <td colSpan="9" className="border border-black p-1 text-center font-semibold text-gray-800 bg-gray-50">
-                                นักศึกษาระบบทวิภาคี / ออกฝึกประสบการณ์วิชาชีพ
-                            </td>
-                        </tr>
-                    );
-                }
+        const keys = Object.keys(reportData.summary).filter(k => typeFilter ? k.includes(typeFilter) : true).sort();
+        if (keys.length === 0 && reportData.isHoliday) {
+            return (
+                <tr>
+                    <td colSpan="13" className="border border-black p-6 text-center text-gray-500">
+                        &nbsp;
+                    </td>
+                </tr>
+            );
+        }
+        return keys.map(classId => {
+            const row = reportData.summary[classId];
+            if (reportData.isHoliday) {
                 return (
                     <tr key={classId}>
                         <td className="border border-black p-1 text-left">{classId}</td>
                         {statKeys.map(k => (
-                            <td key={k} className="border border-black p-0.5">
-                                {row[k]}
-                            </td>
+                            <td key={k} className="border border-black p-0.5 text-transparent select-none"></td>
                         ))}
                     </tr>
                 );
-            });
+            }
+            if (row.isInternshipOrDual) {
+                return (
+                    <tr key={classId}>
+                        <td className="border border-black p-1 text-left">{classId}</td>
+                        <td className="border border-black p-0.5">{row.totalM}</td>
+                        <td className="border border-black p-0.5">{row.totalF}</td>
+                        <td className="border border-black p-0.5">{row.totalSum}</td>
+                        <td colSpan="9" className="border border-black p-1 text-center font-semibold text-gray-800 bg-gray-50">
+                            นักศึกษาระบบทวิภาคี / ออกฝึกประสบการณ์วิชาชีพ
+                        </td>
+                    </tr>
+                );
+            }
+            return (
+                <tr key={classId}>
+                    <td className="border border-black p-1 text-left">{classId}</td>
+                    {statKeys.map(k => (
+                        <td key={k} className="border border-black p-0.5">
+                            {row[k]}
+                        </td>
+                    ))}
+                </tr>
+            );
+        });
     };
 
     const HolidayDiagonalOverlay = () => (
