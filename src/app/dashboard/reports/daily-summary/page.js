@@ -51,32 +51,48 @@ export default function DailySummaryPageFinal() {
         </div>
     );
 
+    const normalizeDateMatches = (recordDate, targetIsoDate) => {
+        if (!recordDate || !targetIsoDate) return false;
+        const raw = String(recordDate).trim();
+        if (raw === targetIsoDate) return true;
+
+        const [yyyy, mm, dd] = targetIsoDate.split('-');
+        const slashDMY = `${dd}/${mm}/${yyyy}`;
+        const dashDMY = `${dd}-${mm}-${yyyy}`;
+        return raw === slashDMY || raw === dashDMY;
+    };
+
     const generateReport = async () => {
         setIsLoading(true);
         try {
             const actSnap = await getDocs(collection(db, "activities"));
             const activity = actSnap.docs.find(d => d.data().activityName?.includes("กิจกรรมเข้าแถว"));
-            
-            const attQuery = query(
-                collection(db, "attendance"),
-                where("date", "==", selectedDate)
-            );
-            const attSnap = await getDocs(attQuery);
-            
+
+            let attSnap = await getDocs(query(collection(db, "attendance"), where("date", "==", selectedDate)));
+            let matchedDocs = attSnap.docs;
+
+            if (matchedDocs.length === 0) {
+                const allAttSnap = await getDocs(collection(db, "attendance"));
+                matchedDocs = allAttSnap.docs.filter(d => normalizeDateMatches(d.data().date, selectedDate));
+            }
+
             const attMap = {};
             let holidayNoteFound = '';
             let hasHolidayRecord = false;
 
-            attSnap.docs.forEach(d => {
+            matchedDocs.forEach(d => {
                 const data = d.data();
                 const matchesActivity = activity ? (!data.activityId || data.activityId === activity.id) : true;
                 if (!matchesActivity) return;
 
                 attMap[data.studentId] = data.status;
-                if (String(data.status || '').trim() === 'วันหยุด') {
+                const statusStr = String(data.status || '').trim();
+                const noteStr = String(data.holidayNote || '').trim();
+
+                if (statusStr === 'วันหยุด' || statusStr.includes('วันหยุด') || noteStr.length > 0) {
                     hasHolidayRecord = true;
-                    if (data.holidayNote && !holidayNoteFound) {
-                        holidayNoteFound = data.holidayNote;
+                    if (noteStr && !holidayNoteFound) {
+                        holidayNoteFound = noteStr;
                     }
                 }
             });
