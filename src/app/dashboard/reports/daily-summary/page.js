@@ -56,31 +56,30 @@ export default function DailySummaryPageFinal() {
         try {
             const actSnap = await getDocs(collection(db, "activities"));
             const activity = actSnap.docs.find(d => d.data().activityName?.includes("กิจกรรมเข้าแถว"));
-            if (!activity) throw new Error("ไม่พบกิจกรรมเข้าแถวหน้าเสาธง");
             
             const attQuery = query(
                 collection(db, "attendance"),
-                where("date", "==", selectedDate),
-                where("activityId", "==", activity.id)
+                where("date", "==", selectedDate)
             );
             const attSnap = await getDocs(attQuery);
             
             const attMap = {};
             let holidayNoteFound = '';
-            let holidayStatusCount = 0;
+            let hasHolidayRecord = false;
 
             attSnap.docs.forEach(d => {
                 const data = d.data();
+                const matchesActivity = activity ? (!data.activityId || data.activityId === activity.id) : true;
+                if (!matchesActivity) return;
+
                 attMap[data.studentId] = data.status;
-                if (data.status === 'วันหยุด') {
-                    holidayStatusCount++;
+                if (String(data.status || '').trim() === 'วันหยุด') {
+                    hasHolidayRecord = true;
                     if (data.holidayNote && !holidayNoteFound) {
                         holidayNoteFound = data.holidayNote;
                     }
                 }
             });
-
-            const isHolidayDay = holidayStatusCount > 0;
 
             const classSnap = await getDocs(query(collection(db, "classrooms"), orderBy("className")));
             const summary = {};
@@ -107,7 +106,7 @@ export default function DailySummaryPageFinal() {
 
             Object.keys(summary).forEach(className => {
                 const statuses = classStatuses[className] || [];
-                const isSpecial = !isHolidayDay && (
+                const isSpecial = !hasHolidayRecord && (
                     className.includes('ทวิภาคี') || 
                     (statuses.length > 0 && statuses.every(s => s === 'ฝึกงาน' || s === 'ทวิภาคี'))
                 );
@@ -124,7 +123,7 @@ export default function DailySummaryPageFinal() {
                 if (isMale) data.totalM++; else data.totalF++;
                 data.totalSum++;
 
-                if (isHolidayDay || status === 'วันหยุด') {
+                if (hasHolidayRecord || status === 'วันหยุด') {
                     return;
                 }
 
@@ -159,7 +158,7 @@ export default function DailySummaryPageFinal() {
             });
 
             setReportData({ 
-                isHoliday: isHolidayDay, 
+                isHoliday: hasHolidayRecord, 
                 holidayNote: holidayNoteFound || 'วันหยุดราชการ / วันหยุดพิเศษ / ปิดสถานศึกษา',
                 summary, povochorTotal, povosorTotal, grandTotal 
             });
@@ -182,15 +181,25 @@ export default function DailySummaryPageFinal() {
             .sort()
             .map(classId => {
                 const row = reportData.summary[classId];
+                if (reportData.isHoliday) {
+                    return (
+                        <tr key={classId}>
+                            <td className="border border-black p-1 text-left">{classId}</td>
+                            {statKeys.map(k => (
+                                <td key={k} className="border border-black p-0.5 text-transparent select-none"></td>
+                            ))}
+                        </tr>
+                    );
+                }
                 if (row.isInternshipOrDual) {
                     return (
                         <tr key={classId}>
                             <td className="border border-black p-1 text-left">{classId}</td>
-                            <td className="border border-black p-0.5">{reportData.isHoliday ? '-' : row.totalM}</td>
-                            <td className="border border-black p-0.5">{reportData.isHoliday ? '-' : row.totalF}</td>
-                            <td className="border border-black p-0.5">{reportData.isHoliday ? '-' : row.totalSum}</td>
+                            <td className="border border-black p-0.5">{row.totalM}</td>
+                            <td className="border border-black p-0.5">{row.totalF}</td>
+                            <td className="border border-black p-0.5">{row.totalSum}</td>
                             <td colSpan="9" className="border border-black p-1 text-center font-semibold text-gray-800 bg-gray-50">
-                                {reportData.isHoliday ? '---' : 'นักศึกษาระบบทวิภาคี / ออกฝึกประสบการณ์วิชาชีพ'}
+                                นักศึกษาระบบทวิภาคี / ออกฝึกประสบการณ์วิชาชีพ
                             </td>
                         </tr>
                     );
@@ -200,7 +209,7 @@ export default function DailySummaryPageFinal() {
                         <td className="border border-black p-1 text-left">{classId}</td>
                         {statKeys.map(k => (
                             <td key={k} className="border border-black p-0.5">
-                                {reportData.isHoliday ? '-' : row[k]}
+                                {row[k]}
                             </td>
                         ))}
                     </tr>
@@ -208,30 +217,38 @@ export default function DailySummaryPageFinal() {
             });
     };
 
-    const HolidayBanner = () => (
+    const HolidayDiagonalOverlay = () => (
         <div
             style={{
                 position: 'absolute',
-                top: '50%',
-                left: '50%',
-                transform: 'translate(-50%, -50%) rotate(-18deg)',
-                zIndex: 10,
-                width: '78%',
-                backgroundColor: 'rgba(255, 255, 255, 0.92)',
-                border: '3px solid #b91c1c',
-                padding: '18px 24px',
-                textAlign: 'center',
-                boxShadow: '0 10px 25px rgba(0,0,0,0.2)',
-                borderRadius: '10px',
-                pointerEvents: 'none'
+                inset: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                zIndex: 15,
+                pointerEvents: 'none',
+                overflow: 'hidden'
             }}
         >
-            <h3 style={{ fontSize: '20px', fontWeight: 'bold', color: '#b91c1c', marginBottom: '4px', letterSpacing: '1.5px' }}>
-                วันหยุดราชการ / วันหยุดพิเศษ
-            </h3>
-            <p style={{ fontSize: '15px', color: '#0f172a', fontWeight: '700', margin: 0 }}>
-                {reportData.holidayNote}
-            </p>
+            <div
+                style={{
+                    transform: 'rotate(-24deg)',
+                    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+                    border: '3px solid #b91c1c',
+                    padding: '16px 36px',
+                    textAlign: 'center',
+                    boxShadow: '0 10px 25px rgba(0,0,0,0.18)',
+                    borderRadius: '10px',
+                    maxWidth: '88%'
+                }}
+            >
+                <div style={{ fontSize: '22px', fontWeight: 'bold', color: '#b91c1c', letterSpacing: '2px' }}>
+                    วันหยุด — ไม่มีการเช็คชื่อ
+                </div>
+                <div style={{ fontSize: '15px', fontWeight: '700', color: '#0f172a', marginTop: '4px' }}>
+                    {reportData.holidayNote}
+                </div>
+            </div>
         </div>
     );
 
@@ -296,7 +313,7 @@ export default function DailySummaryPageFinal() {
                     <div id="printable-area" className="bg-white text-black p-6 shadow-2xl relative overflow-hidden">
                         {printMode === 'merged' ? (
                             <div className="w-full relative">
-                                {reportData.isHoliday && <HolidayBanner />}
+                                {reportData.isHoliday && <HolidayDiagonalOverlay />}
                                 <Header title="สรุปสถิติประจำวัน" />
                                 <table className="w-full border-collapse border border-black text-center print-table text-[10px] mb-3">
                                     <thead>
@@ -311,10 +328,10 @@ export default function DailySummaryPageFinal() {
                                     </thead>
                                     <tbody>
                                         {renderTableRows('ปวช')}
-                                        <tr className="bg-gray-100 font-bold"><td className="border border-black p-1 text-center">รวม ปวช.</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{reportData.isHoliday ? '-' : reportData.povochorTotal[k]}</td>)}</tr>
+                                        <tr className="bg-gray-100 font-bold"><td className="border border-black p-1 text-center">รวม ปวช.</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{reportData.isHoliday ? '' : reportData.povochorTotal[k]}</td>)}</tr>
                                         {renderTableRows('ปวส')}
-                                        <tr className="bg-gray-100 font-bold"><td className="border border-black p-1 text-center">รวม ปวส.</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{reportData.isHoliday ? '-' : reportData.povosorTotal[k]}</td>)}</tr>
-                                        <tr className="bg-green-100 font-bold"><td className="border border-black p-1 text-center">รวมทั้งสิ้น</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{reportData.isHoliday ? '-' : reportData.grandTotal[k]}</td>)}</tr>
+                                        <tr className="bg-gray-100 font-bold"><td className="border border-black p-1 text-center">รวม ปวส.</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{reportData.isHoliday ? '' : reportData.povosorTotal[k]}</td>)}</tr>
+                                        <tr className="bg-green-100 font-bold"><td className="border border-black p-1 text-center">รวมทั้งสิ้น</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{reportData.isHoliday ? '' : reportData.grandTotal[k]}</td>)}</tr>
                                     </tbody>
                                 </table>
                                 <Signatures />
@@ -322,7 +339,7 @@ export default function DailySummaryPageFinal() {
                         ) : (
                             ['ปวช', 'ปวส'].map((type, idx) => (
                                 <div key={type} className={`w-full relative ${idx === 0 ? 'page-break' : ''}`}>
-                                    {reportData.isHoliday && <HolidayBanner />}
+                                    {reportData.isHoliday && <HolidayDiagonalOverlay />}
                                     <Header title={`สรุปสถิติประจำวัน (${type})`} />
                                     <table className="w-full border-collapse border border-black text-center print-table text-[10px] mb-3">
                                         <thead>
@@ -341,7 +358,7 @@ export default function DailySummaryPageFinal() {
                                                 <td className="border border-black p-1 text-center">รวม {type}.</td>
                                                 {statKeys.map(k => (
                                                     <td key={k} className="border border-black p-0.5">
-                                                        {reportData.isHoliday ? '-' : (type === 'ปวช' ? reportData.povochorTotal[k] : reportData.povosorTotal[k])}
+                                                        {reportData.isHoliday ? '' : (type === 'ปวช' ? reportData.povochorTotal[k] : reportData.povosorTotal[k])}
                                                     </td>
                                                 ))}
                                             </tr>
