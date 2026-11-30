@@ -13,7 +13,7 @@ export default function CheckAttendancePage() {
     const activityId = params?.activityId;
 
     const [loading, setLoading] = useState(true);
-    const [data, setData] = useState({ name: 'กำลังโหลด...', classes: [], students: [], academicYear: '2569', semester: '1' });
+    const [data, setData] = useState({ name: 'กำลังโหลด...', classes: [], students: [], academicYear: '2569', semester: '1', activityType: 'main' });
     const [selectedClass, setSelectedClass] = useState('');
     const [attendance, setAttendance] = useState({});
     const [holidayNote, setHolidayNote] = useState({});
@@ -31,6 +31,15 @@ export default function CheckAttendancePage() {
         'ทวิภาคี': { backgroundColor: '#7c3aed', color: '#ffffff' },
         'วันหยุด': { backgroundColor: '#475569', color: '#ffffff' }
     };
+
+    const subStyleActivityKeywords = ['อบรมจริยธรรม', 'การออม', 'ตรวจเครื่องแต่งกาย', 'ปลูกผักสวนครัว'];
+    const isSimplifiedCheckForm =
+        data.activityType === 'sub' ||
+        subStyleActivityKeywords.some(keyword => (data.name || '').includes(keyword));
+
+    const visibleStatusKeys = isSimplifiedCheckForm
+        ? ['มา', 'ขาด', 'ฝึกงาน', 'ทวิภาคี', 'วันหยุด']
+        : Object.keys(statusConfig);
 
     const buttonStyle = {
         padding: '8px 16px', fontSize: '12px', borderRadius: '8px', border: 'none', color: 'white',
@@ -80,6 +89,7 @@ export default function CheckAttendancePage() {
                     name: actData.activityName || actData.name || "กิจกรรมหลัก",
                     academicYear: actData.academicYear || actData.year || '2569',
                     semester: actData.semester || actData.term || '1',
+                    activityType: actData.activityType || 'main',
                     classes: classList,
                     students: stuSnap.docs.map(d => ({ id: d.id, ...d.data() }))
                 });
@@ -220,7 +230,11 @@ export default function CheckAttendancePage() {
                     <div className="flex items-center gap-3">
                         <FaCalendarCheck size={24} className="text-indigo-400" />
                         <div>
-                            <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold">📌 กิจกรรมหลัก (สะสมตลอดเทอม)</span>
+                            {isSimplifiedCheckForm ? (
+                                <span className="text-xs px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold">⚡ แบบฟอร์มกิจกรรม (เช็คเข้าร่วม/ไม่เข้าร่วม)</span>
+                            ) : (
+                                <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold">📌 กิจกรรมหลัก (สะสมตลอดเทอม)</span>
+                            )}
                             <h1 className="text-xl font-bold mt-1">{data.name}</h1>
                         </div>
                     </div>
@@ -303,7 +317,7 @@ export default function CheckAttendancePage() {
                                                         <button onClick={() => handleAttendance(stu.id, null)} style={{ fontSize: '12px', color: '#94a3b8', textDecoration: 'underline', background: 'none', border: 'none', cursor: 'pointer' }}><FaEdit size={10} /> แก้ไข</button>
                                                     </div>
                                                 ) : (
-                                                    Object.keys(statusConfig).map(s => (
+                                                    visibleStatusKeys.map(s => (
                                                         <button key={s} onClick={() => handleAttendance(stu.id, s)} style={{ padding: '4px 10px', fontSize: '11px', borderRadius: '6px', backgroundColor: statusConfig[s].backgroundColor, border: 'none', color: 'white', cursor: 'pointer' }}>{s}</button>
                                                     ))
                                                 )}
