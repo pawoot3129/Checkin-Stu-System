@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { db } from '../../../lib/firebase';
-import { collection, getDocs, addDoc, deleteDoc, doc, setDoc, query, where, getDoc } from 'firebase/firestore';
+import { collection, getDocs, addDoc, deleteDoc, doc, setDoc, updateDoc, query, where, getDoc } from 'firebase/firestore';
 import toast, { Toaster } from 'react-hot-toast';
 
 export default function ActivitiesPage() {
@@ -11,7 +11,7 @@ export default function ActivitiesPage() {
     const [years, setYears] = useState([]);
     const [semestersByYear, setSemestersByYear] = useState({});
     
-    // Form States
+    // Form States (สร้างใหม่)
     const [name, setName] = useState('');
     const [academicYear, setAcademicYear] = useState('');
     const [semester, setSemester] = useState('');
@@ -19,39 +19,62 @@ export default function ActivitiesPage() {
     const [lateAsAbsent, setLateAsAbsent] = useState(true);
     const [activityType, setActivityType] = useState('main');
 
+    // Edit Modal States (แก้ไขเกณฑ์รายกิจกรรม)
+    const [editingActivity, setEditingActivity] = useState(null);
+    const [editName, setEditName] = useState('');
+    const [editType, setEditType] = useState('main');
+    const [editMinPercent, setEditMinPercent] = useState(80);
+    const [editLateAsAbsent, setEditLateAsAbsent] = useState(true);
+    const [isSavingEdit, setIsSavingEdit] = useState(false);
+
     useEffect(() => {
         fetchSettingsAndActivities();
     }, [academicYear, semester]);
 
     const fetchSettingsAndActivities = async () => {
-        // 1. ดึงข้อมูลการตั้งค่าปีและภาคเรียนจาก main_config
-        const configSnap = await getDoc(doc(db, "system_settings", "main_config"));
-        if (configSnap.exists()) {
-            const data = configSnap.data();
-            const yList = data.academicYears || [];
-            setYears(yList);
-            setSemestersByYear(data.semestersByYear || {});
-            
-            if (!academicYear && yList.length > 0) {
-                setAcademicYear(yList[0]);
+        try {
+            const configSnap = await getDoc(doc(db, "system_settings", "main_config"));
+            if (configSnap.exists()) {
+                const data = configSnap.data();
+                const yList = data.academicYears || [];
+                setYears(yList);
+                setSemestersByYear(data.semestersByYear || {});
+                
+                if (!academicYear && yList.length > 0) {
+                    setAcademicYear(yList[0]);
+                }
             }
+        } catch (err) {
+            console.warn("Config fetch skipped:", err);
         }
 
-        // 2. ดึงกิจกรรมตามปี/เทอมที่เลือก
         if (academicYear && semester) {
-            const q = query(
-                collection(db, "activities"), 
-                where("academicYear", "==", academicYear), 
-                where("semester", "==", semester)
-            );
-            const snap = await getDocs(q);
-            setActivities(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+            try {
+                const q = query(
+                    collection(db, "activities"), 
+                    where("academicYear", "==", academicYear), 
+                    where("semester", "==", semester)
+                );
+                const snap = await getDocs(q);
+                const list = snap.docs.map((d) => {
+                    const actData = d.data();
+                    return {
+                        id: d.id,
+                        ...actData,
+                        minPercent: actData.minPercent ?? (actData.activityType === 'sub' ? 100 : 80),
+                        lateAsAbsent: actData.lateAsAbsent ?? true
+                    };
+                });
+                setActivities(list);
+            } catch (err) {
+                console.warn("Activities fetch skipped:", err);
+                setActivities([]);
+            }
         } else {
             setActivities([]);
         }
     };
 
-    // เมื่อเปลี่ยนปีการศึกษา ให้รีเซ็ตหรือเลือกภาคเรียนแรกที่มีอยู่ของปีนั้นอัตโนมัติ
     const handleYearChange = (selectedYear) => {
         setAcademicYear(selectedYear);
         const availableSems = semestersByYear[selectedYear] || [];
@@ -62,19 +85,27 @@ export default function ActivitiesPage() {
         }
     };
 
+    const handleNewTypeChange = (newType) => {
+        setActivityType(newType);
+        setMinPercent(newType === 'sub' ? 100 : 80);
+    };
+
     const handleAdd = async () => {
         if (!name.trim() || !academicYear || !semester) return toast.error("กรุณากรอกข้อมูลให้ครบ");
         
         try {
+            const numericPercent = Number(minPercent);
             const activityRef = await addDoc(collection(db, "activities"), { 
                 activityName: name.trim(), 
                 academicYear, 
                 semester,
-                activityType 
+                activityType,
+                minPercent: numericPercent,
+                lateAsAbsent
             });
             
             await setDoc(doc(db, "evaluation_rules", activityRef.id), {
-                minPercent: Number(minPercent),
+                minPercent: numericPercent,
                 lateAsAbsent,
                 leaveRatio: 0.5,
                 activityType
@@ -82,10 +113,54 @@ export default function ActivitiesPage() {
 
             setName('');
             setActivityType('main');
+            setMinPercent(80);
             fetchSettingsAndActivities();
             toast.success("บันทึกกิจกรรมเรียบร้อย");
         } catch (error) {
             toast.error("เกิดข้อผิดพลาดในการบันทึก");
+        }
+    };
+
+    const openEditModal = (activity) => {
+        setEditingActivity(activity);
+        setEditName(activity.activityName || '');
+        setEditType(activity.activityType || 'main');
+        setEditMinPercent(activity.minPercent ?? (activity.activityType === 'sub' ? 100 : 80));
+        setEditLateAsAbsent(activity.lateAsAbsent ?? true);
+    };
+
+    const handleEditTypeChange = (newType) => {
+        setEditType(newType);
+        setEditMinPercent(newType === 'sub' ? 100 : 80);
+    };
+
+    const handleSaveEdit = async () => {
+        if (!editingActivity || !editName.trim()) return toast.error("กรุณาระบุชื่อกิจกรรม");
+        setIsSavingEdit(true);
+        try {
+            const numericPercent = Number(editMinPercent);
+            await updateDoc(doc(db, "activities", editingActivity.id), {
+                activityName: editName.trim(),
+                activityType: editType,
+                minPercent: numericPercent,
+                lateAsAbsent: editLateAsAbsent
+            });
+
+            await setDoc(doc(db, "evaluation_rules", editingActivity.id), {
+                minPercent: numericPercent,
+                lateAsAbsent: editLateAsAbsent,
+                leaveRatio: 0.5,
+                activityType: editType
+            }, { merge: true });
+
+            setEditingActivity(null);
+            fetchSettingsAndActivities();
+            toast.success("อัปเดตเกณฑ์การประเมินเรียบร้อย");
+        } catch (error) {
+            console.error(error);
+            toast.error("เกิดข้อผิดพลาดในการอัปเดต");
+        } finally {
+            setIsSavingEdit(false);
         }
     };
 
@@ -101,7 +176,6 @@ export default function ActivitiesPage() {
         }
     };
 
-    // ดึงรายชื่อภาคเรียนที่เปิดใช้งานของปีที่กำลังเลือกอยู่
     const currentAvailableSemesters = semestersByYear[academicYear] || [];
 
     return (
@@ -129,7 +203,7 @@ export default function ActivitiesPage() {
                             <label className="text-xs text-gray-400 font-semibold">ประเภทกิจกรรม</label>
                             <select 
                                 value={activityType} 
-                                onChange={(e) => setActivityType(e.target.value)} 
+                                onChange={(e) => handleNewTypeChange(e.target.value)} 
                                 className="p-4 bg-gray-800 rounded-xl border border-gray-700"
                             >
                                 <option value="main">📌 กิจกรรมหลัก (สะสมตลอดเทอม)</option>
@@ -171,23 +245,112 @@ export default function ActivitiesPage() {
                 {/* List Section */}
                 <div className="bg-gray-900 rounded-2xl border border-gray-700 overflow-hidden">
                     {activities.length > 0 ? activities.map(a => (
-                        <div key={a.id} className="p-4 border-b border-gray-700 flex justify-between items-center hover:bg-gray-800 transition">
+                        <div key={a.id} className="p-4 border-b border-gray-700 flex flex-wrap justify-between items-center gap-3 hover:bg-gray-800 transition">
                             <div>
-                                <div className="flex items-center gap-3">
+                                <div className="flex flex-wrap items-center gap-2.5">
                                     <span className="font-bold">{a.activityName}</span>
                                     <span className={`text-xs px-2.5 py-1 rounded-full font-semibold ${a.activityType === 'sub' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'}`}>
                                         {a.activityType === 'sub' ? '⚡ กิจกรรมย่อย' : '📌 กิจกรรมหลัก'}
                                     </span>
+                                    <span className="text-xs px-2.5 py-1 rounded-full font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                        เกณฑ์ผ่าน {a.minPercent}%
+                                    </span>
                                 </div>
-                                <span className="text-xs text-gray-400 mt-1 block">ปี {a.academicYear} | ภาค {a.semester}</span>
+                                <span className="text-xs text-gray-400 mt-1 block">
+                                    ปี {a.academicYear} | ภาค {a.semester} {a.lateAsAbsent ? '• นับสายเป็นขาด' : ''}
+                                </span>
                             </div>
-                            <button onClick={() => handleDelete(a.id)} className="text-red-400 hover:text-red-300 font-bold px-4 py-2 border border-red-900 rounded-lg">ลบ</button>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    onClick={() => openEditModal(a)}
+                                    className="text-amber-300 hover:text-amber-200 font-bold px-4 py-2 border border-amber-700/70 bg-amber-950/30 hover:bg-amber-900/40 rounded-lg transition text-sm"
+                                >
+                                    ✏️ แก้ไขเกณฑ์
+                                </button>
+                                <button onClick={() => handleDelete(a.id)} className="text-red-400 hover:text-red-300 font-bold px-4 py-2 border border-red-900 rounded-lg text-sm">
+                                    ลบ
+                                </button>
+                            </div>
                         </div>
                     )) : (
                         <div className="p-8 text-center text-gray-500">ยังไม่มีกิจกรรมในรายการ (หรือยังไม่ได้เลือกภาคเรียน)</div>
                     )}
                 </div>
             </div>
+
+            {/* Edit Modal */}
+            {editingActivity && (
+                <div className="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50">
+                    <div className="bg-gray-900 border border-gray-700 rounded-2xl max-w-md w-full p-6 space-y-5 shadow-2xl">
+                        <div className="flex justify-between items-center border-b border-gray-800 pb-3">
+                            <h2 className="text-lg font-bold text-white">แก้ไขเกณฑ์การประเมิน</h2>
+                            <button onClick={() => setEditingActivity(null)} className="text-gray-400 hover:text-white text-xl leading-none">×</button>
+                        </div>
+
+                        <div className="space-y-4">
+                            <div>
+                                <label className="block text-xs text-gray-400 font-semibold mb-1.5">ชื่อกิจกรรม</label>
+                                <input
+                                    value={editName}
+                                    onChange={(e) => setEditName(e.target.value)}
+                                    className="w-full p-3 bg-gray-800 rounded-xl border border-gray-700 outline-none focus:border-indigo-500 text-sm"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-xs text-gray-400 font-semibold mb-1.5">รูปแบบการเช็คและการประเมิน</label>
+                                <select
+                                    value={editType}
+                                    onChange={(e) => handleEditTypeChange(e.target.value)}
+                                    className="w-full p-3 bg-gray-800 rounded-xl border border-gray-700 text-sm"
+                                >
+                                    <option value="main">📌 หลายครั้งต่อเทอม (เกณฑ์เริ่มต้น 80%)</option>
+                                    <option value="sub">⚡ ครั้งเดียวจบ / แบบกิจกรรมย่อย (เกณฑ์เริ่มต้น 100%)</option>
+                                </select>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-4 p-3.5 bg-gray-800 rounded-xl border border-gray-700 text-sm">
+                                <label className="flex items-center gap-2">
+                                    <span>เกณฑ์ผ่าน (%):</span>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        max="100"
+                                        value={editMinPercent}
+                                        onChange={(e) => setEditMinPercent(e.target.value)}
+                                        className="bg-gray-700 p-1.5 rounded w-20 text-center font-bold"
+                                    />
+                                </label>
+                                <label className="flex items-center gap-2 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={editLateAsAbsent}
+                                        onChange={(e) => setEditLateAsAbsent(e.target.checked)}
+                                        className="w-4 h-4"
+                                    />
+                                    <span>สาย = ขาด</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div className="flex gap-3 pt-2">
+                            <button
+                                onClick={() => setEditingActivity(null)}
+                                className="flex-1 py-3 rounded-xl bg-gray-800 hover:bg-gray-700 font-bold text-sm transition"
+                            >
+                                ยกเลิก
+                            </button>
+                            <button
+                                onClick={handleSaveEdit}
+                                disabled={isSavingEdit}
+                                className="flex-1 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 font-bold text-sm transition disabled:opacity-50"
+                            >
+                                {isSavingEdit ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
