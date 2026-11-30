@@ -13,6 +13,8 @@ const statKeys = [
     'absentM', 'absentF', 'absentSum'
 ];
 
+const totalKeys = ['totalM', 'totalF', 'totalSum'];
+
 export default function DailySummaryPageFinal() {
     const router = useRouter();
     const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
@@ -61,7 +63,6 @@ export default function DailySummaryPageFinal() {
             let hasHolidayRecord = false;
             let holidayNoteFound = '';
 
-            // ตรวจสอบวันหยุดนักขัตฤกษ์เบื้องต้น (เช่น 23 ตุลาคม วันปิยมหาราช)
             if (selectedDate.endsWith('-10-23')) {
                 hasHolidayRecord = true;
                 holidayNoteFound = 'วันปิยมหาราช';
@@ -192,7 +193,7 @@ export default function DailySummaryPageFinal() {
 
             setReportData({ 
                 isHoliday: hasHolidayRecord, 
-                holidayNote: holidayNoteFound || 'วันหยุดราชการ / วันหยุดพิเศษ / ปิดสถานศึกษา',
+                holidayNote: holidayNoteFound || 'วันหยุดราชการ / วันหยุดพิเศษ',
                 summary, povochorTotal, povosorTotal, grandTotal 
             });
             toast.success("สร้างรายงานสำเร็จ");
@@ -207,6 +208,20 @@ export default function DailySummaryPageFinal() {
             <p style={{ fontSize: '11.5px', margin: 0, textAlign: 'center', width: '100%' }}>ประจำวัน {new Date(selectedDate).toLocaleDateString('th-TH', { dateStyle: 'full' })}</p>
         </div>
     );
+
+    const renderStatCell = (row, k) => {
+        if (reportData.isHoliday) {
+            return totalKeys.includes(k) ? row[k] : '';
+        }
+        return row[k];
+    };
+
+    const renderTotalCell = (totalObj, k) => {
+        if (reportData.isHoliday) {
+            return totalKeys.includes(k) ? totalObj[k] : '';
+        }
+        return totalObj[k];
+    };
 
     const renderTableRows = (typeFilter) => {
         const keys = Object.keys(reportData.summary).filter(k => typeFilter ? k.includes(typeFilter) : true).sort();
@@ -226,7 +241,9 @@ export default function DailySummaryPageFinal() {
                     <tr key={classId}>
                         <td className="border border-black p-1 text-left">{classId}</td>
                         {statKeys.map(k => (
-                            <td key={k} className="border border-black p-0.5 text-transparent select-none"></td>
+                            <td key={k} className="border border-black p-0.5">
+                                {renderStatCell(row, k)}
+                            </td>
                         ))}
                     </tr>
                 );
@@ -283,7 +300,7 @@ export default function DailySummaryPageFinal() {
                 }}
             >
                 <div style={{ fontSize: '22px', fontWeight: 'bold', color: '#b91c1c', letterSpacing: '2px' }}>
-                    วันหยุด — ไม่มีการเช็คชื่อ
+                    วันหยุด
                 </div>
                 <div style={{ fontSize: '15px', fontWeight: '700', color: '#0f172a', marginTop: '4px' }}>
                     {reportData.holidayNote}
@@ -368,10 +385,10 @@ export default function DailySummaryPageFinal() {
                                     </thead>
                                     <tbody>
                                         {renderTableRows('ปวช')}
-                                        <tr className="bg-gray-100 font-bold"><td className="border border-black p-1 text-center">รวม ปวช.</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{reportData.isHoliday ? '' : reportData.povochorTotal[k]}</td>)}</tr>
+                                        <tr className="bg-gray-100 font-bold"><td className="border border-black p-1 text-center">รวม ปวช.</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{renderTotalCell(reportData.povochorTotal, k)}</td>)}</tr>
                                         {renderTableRows('ปวส')}
-                                        <tr className="bg-gray-100 font-bold"><td className="border border-black p-1 text-center">รวม ปวส.</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{reportData.isHoliday ? '' : reportData.povosorTotal[k]}</td>)}</tr>
-                                        <tr className="bg-green-100 font-bold"><td className="border border-black p-1 text-center">รวมทั้งสิ้น</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{reportData.isHoliday ? '' : reportData.grandTotal[k]}</td>)}</tr>
+                                        <tr className="bg-gray-100 font-bold"><td className="border border-black p-1 text-center">รวม ปวส.</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{renderTotalCell(reportData.povosorTotal, k)}</td>)}</tr>
+                                        <tr className="bg-green-100 font-bold"><td className="border border-black p-1 text-center">รวมทั้งสิ้น</td>{statKeys.map(k => <td key={k} className="border border-black p-0.5">{renderTotalCell(reportData.grandTotal, k)}</td>)}</tr>
                                     </tbody>
                                 </table>
                                 <Signatures />
@@ -398,7 +415,7 @@ export default function DailySummaryPageFinal() {
                                                 <td className="border border-black p-1 text-center">รวม {type}.</td>
                                                 {statKeys.map(k => (
                                                     <td key={k} className="border border-black p-0.5">
-                                                        {reportData.isHoliday ? '' : (type === 'ปวช' ? reportData.povochorTotal[k] : reportData.povosorTotal[k])}
+                                                        {renderTotalCell(type === 'ปวช' ? reportData.povochorTotal : reportData.povosorTotal, k)}
                                                     </td>
                                                 ))}
                                             </tr>
