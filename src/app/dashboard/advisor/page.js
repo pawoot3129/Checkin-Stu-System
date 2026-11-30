@@ -10,6 +10,7 @@ export default function AdvisorPage() {
     const [activities, setActivities] = useState([]);
     const [years, setYears] = useState([]);
     const [semestersByYear, setSemestersByYear] = useState({});
+    const [teacherNameByEmail, setTeacherNameByEmail] = useState({});
     
     const [selectedYear, setSelectedYear] = useState('');
     const [selectedSemester, setSelectedSemester] = useState('');
@@ -70,8 +71,23 @@ export default function AdvisorPage() {
                     }
                 }
 
-                const querySnapshot = await getDocs(collection(db, "activities"));
-                const data = querySnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                const [actSnap, usersSnap] = await Promise.all([
+                    getDocs(collection(db, "activities")),
+                    getDocs(collection(db, "users"))
+                ]);
+
+                const nameMap = {};
+                usersSnap.forEach(d => {
+                    const u = d.data();
+                    const uEmail = (u.email || '').trim().toLowerCase();
+                    const uName = (u.name || u.displayName || u.fullName || '').trim();
+                    if (uEmail && uName) {
+                        nameMap[uEmail] = uName;
+                    }
+                });
+                setTeacherNameByEmail(nameMap);
+
+                const data = actSnap.docs.map(d => ({ id: d.id, ...d.data() }));
                 setActivities(data);
             } catch (error) {
                 console.error("Error fetching data: ", error);
@@ -93,6 +109,15 @@ export default function AdvisorPage() {
         const responsible = (act.responsibleEmail || '').trim().toLowerCase();
         if (!responsible) return false;
         return Boolean(currentUserEmail) && currentUserEmail === responsible;
+    };
+
+    const getResponsibleButtonText = (act) => {
+        const responsibleEmail = (act.responsibleEmail || '').trim().toLowerCase();
+        const teacherName = teacherNameByEmail[responsibleEmail];
+        if (teacherName) {
+            return `ผู้รับผิดชอบ ${teacherName} ตรวจเช็ค`;
+        }
+        return 'ผู้รับผิดชอบตรวจเช็ค';
     };
 
     const handleStartCheck = (act) => {
@@ -216,9 +241,9 @@ export default function AdvisorPage() {
                                         <button
                                             type="button"
                                             disabled
-                                            className="w-full py-2 rounded-xl text-[11px] font-bold bg-zinc-800 text-zinc-400 border border-zinc-700 cursor-not-allowed"
+                                            className="w-full py-2 px-2 rounded-xl text-[11px] font-bold bg-zinc-800 text-zinc-400 border border-zinc-700 cursor-not-allowed leading-snug"
                                         >
-                                            🔒 ครูผู้รับผิดชอบเช็คทุกห้อง
+                                            {getResponsibleButtonText(act)}
                                         </button>
                                     )}
                                 </div>
