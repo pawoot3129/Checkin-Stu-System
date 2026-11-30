@@ -10,6 +10,7 @@ export default function ActivitiesPage() {
     const [activities, setActivities] = useState([]);
     const [years, setYears] = useState([]);
     const [semestersByYear, setSemestersByYear] = useState({});
+    const [teachers, setTeachers] = useState([]);
     
     // Form States (สร้างใหม่)
     const [name, setName] = useState('');
@@ -18,6 +19,8 @@ export default function ActivitiesPage() {
     const [minPercent, setMinPercent] = useState(80);
     const [lateAsAbsent, setLateAsAbsent] = useState(true);
     const [activityType, setActivityType] = useState('main');
+    const [responsibleEmail, setResponsibleEmail] = useState('');
+    const [checkAllClassrooms, setCheckAllClassrooms] = useState(false);
 
     // Edit Modal States (แก้ไขเกณฑ์รายกิจกรรม)
     const [editingActivity, setEditingActivity] = useState(null);
@@ -25,11 +28,44 @@ export default function ActivitiesPage() {
     const [editType, setEditType] = useState('main');
     const [editMinPercent, setEditMinPercent] = useState(80);
     const [editLateAsAbsent, setEditLateAsAbsent] = useState(true);
+    const [editResponsibleEmail, setEditResponsibleEmail] = useState('');
+    const [editCheckAllClassrooms, setEditCheckAllClassrooms] = useState(false);
     const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+    useEffect(() => {
+        fetchTeachersOnce();
+    }, []);
 
     useEffect(() => {
         fetchSettingsAndActivities();
     }, [academicYear, semester]);
+
+    const fetchTeachersOnce = async () => {
+        try {
+            const usersSnap = await getDocs(collection(db, "users"));
+            const list = usersSnap.docs
+                .map(d => {
+                    const u = d.data();
+                    return {
+                        id: d.id,
+                        name: u.name || u.displayName || u.fullName || u.email || d.id,
+                        email: (u.email || '').trim().toLowerCase(),
+                        role: u.role || ''
+                    };
+                })
+                .filter(u => u.email)
+                .sort((a, b) => a.name.localeCompare(b.name, 'th'));
+            setTeachers(list);
+        } catch (err) {
+            console.warn("Teachers fetch skipped:", err);
+        }
+    };
+
+    const getTeacherLabel = (email) => {
+        if (!email) return '';
+        const found = teachers.find(t => t.email === String(email).trim().toLowerCase());
+        return found ? `${found.name} (${found.email})` : email;
+    };
 
     const fetchSettingsAndActivities = async () => {
         try {
@@ -62,7 +98,9 @@ export default function ActivitiesPage() {
                         id: d.id,
                         ...actData,
                         minPercent: actData.minPercent ?? (actData.activityType === 'sub' ? 100 : 80),
-                        lateAsAbsent: actData.lateAsAbsent ?? true
+                        lateAsAbsent: actData.lateAsAbsent ?? true,
+                        responsibleEmail: actData.responsibleEmail || '',
+                        checkAllClassrooms: actData.checkAllClassrooms ?? false
                     };
                 });
                 setActivities(list);
@@ -95,13 +133,16 @@ export default function ActivitiesPage() {
         
         try {
             const numericPercent = Number(minPercent);
+            const cleanedEmail = responsibleEmail.trim().toLowerCase();
             const activityRef = await addDoc(collection(db, "activities"), { 
                 activityName: name.trim(), 
                 academicYear, 
                 semester,
                 activityType,
                 minPercent: numericPercent,
-                lateAsAbsent
+                lateAsAbsent,
+                responsibleEmail: cleanedEmail,
+                checkAllClassrooms: Boolean(checkAllClassrooms)
             });
             
             await setDoc(doc(db, "evaluation_rules", activityRef.id), {
@@ -114,6 +155,8 @@ export default function ActivitiesPage() {
             setName('');
             setActivityType('main');
             setMinPercent(80);
+            setResponsibleEmail('');
+            setCheckAllClassrooms(false);
             fetchSettingsAndActivities();
             toast.success("บันทึกกิจกรรมเรียบร้อย");
         } catch (error) {
@@ -127,6 +170,8 @@ export default function ActivitiesPage() {
         setEditType(activity.activityType || 'main');
         setEditMinPercent(activity.minPercent ?? (activity.activityType === 'sub' ? 100 : 80));
         setEditLateAsAbsent(activity.lateAsAbsent ?? true);
+        setEditResponsibleEmail((activity.responsibleEmail || '').trim().toLowerCase());
+        setEditCheckAllClassrooms(Boolean(activity.checkAllClassrooms));
     };
 
     const handleEditTypeChange = (newType) => {
@@ -139,11 +184,14 @@ export default function ActivitiesPage() {
         setIsSavingEdit(true);
         try {
             const numericPercent = Number(editMinPercent);
+            const cleanedEmail = editResponsibleEmail.trim().toLowerCase();
             await updateDoc(doc(db, "activities", editingActivity.id), {
                 activityName: editName.trim(),
                 activityType: editType,
                 minPercent: numericPercent,
-                lateAsAbsent: editLateAsAbsent
+                lateAsAbsent: editLateAsAbsent,
+                responsibleEmail: cleanedEmail,
+                checkAllClassrooms: Boolean(editCheckAllClassrooms)
             });
 
             await setDoc(doc(db, "evaluation_rules", editingActivity.id), {
@@ -194,7 +242,7 @@ export default function ActivitiesPage() {
                     <input 
                         value={name} 
                         onChange={(e) => setName(e.target.value)} 
-                        placeholder="ระบุชื่อกิจกรรม เช่น เข้าแถวหน้าเสาธง, อบรมพิเศษ" 
+                        placeholder="ระบุชื่อกิจกรรม เช่น เข้าแถวหน้าเสาธง, ตรวจเครื่องแต่งกาย" 
                         className="w-full p-4 bg-gray-800 rounded-xl border border-gray-700 outline-none focus:border-indigo-500" 
                     />
                     
@@ -228,13 +276,40 @@ export default function ActivitiesPage() {
                         </select>
                     </div>
 
-                    <div className="flex items-center gap-6 p-4 bg-gray-800 rounded-xl border border-gray-700">
+                    <div className="flex flex-wrap items-center gap-6 p-4 bg-gray-800 rounded-xl border border-gray-700">
                         <label>เกณฑ์ขั้นต่ำ (%): 
                             <input type="number" value={minPercent} onChange={e => setMinPercent(e.target.value)} className="bg-gray-700 p-2 ml-2 rounded w-20 text-center"/>
                         </label>
                         <label className="flex items-center gap-2 cursor-pointer">
                             <input type="checkbox" checked={lateAsAbsent} onChange={e => setLateAsAbsent(e.target.checked)} className="w-5 h-5"/> สาย = ขาด
                         </label>
+                    </div>
+
+                    <div className="p-4 bg-gray-800/80 rounded-xl border border-gray-700 space-y-3">
+                        <label className="flex items-center gap-2.5 cursor-pointer text-sm font-semibold text-amber-300">
+                            <input
+                                type="checkbox"
+                                checked={checkAllClassrooms}
+                                onChange={(e) => setCheckAllClassrooms(e.target.checked)}
+                                className="w-4 h-4"
+                            />
+                            <span>ให้ครูผู้รับผิดชอบเช็คได้ทุกห้อง (ครูที่ปรึกษาอื่นไม่ต้องเช็คเอง)</span>
+                        </label>
+                        <div>
+                            <label className="block text-xs text-gray-400 mb-1">เลือกครูผู้รับผิดชอบหลัก</label>
+                            <select
+                                value={responsibleEmail}
+                                onChange={(e) => setResponsibleEmail(e.target.value)}
+                                className="w-full p-3 bg-gray-900 rounded-xl border border-gray-700 outline-none focus:border-amber-500 text-sm"
+                            >
+                                <option value="">-- ไม่ระบุครูผู้รับผิดชอบเฉพาะ (ให้ครูที่ปรึกษาเช็คห้องตนเอง) --</option>
+                                {teachers.map(t => (
+                                    <option key={t.id} value={t.email}>
+                                        {t.name} ({t.email})
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
                     </div>
                     
                     <button onClick={handleAdd} className="w-full bg-indigo-600 hover:bg-indigo-500 py-4 rounded-xl font-bold transition">
@@ -255,9 +330,14 @@ export default function ActivitiesPage() {
                                     <span className="text-xs px-2.5 py-1 rounded-full font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                                         เกณฑ์ผ่าน {a.minPercent}%
                                     </span>
+                                    {a.checkAllClassrooms && (
+                                        <span className="text-xs px-2.5 py-1 rounded-full font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                            👤 ครูผู้รับผิดชอบเช็คทุกห้อง
+                                        </span>
+                                    )}
                                 </div>
                                 <span className="text-xs text-gray-400 mt-1 block">
-                                    ปี {a.academicYear} | ภาค {a.semester} {a.lateAsAbsent ? '• นับสายเป็นขาด' : ''}
+                                    ปี {a.academicYear} | ภาค {a.semester} {a.lateAsAbsent ? '• นับสายเป็นขาด' : ''} {a.responsibleEmail ? `• ผู้รับผิดชอบ: ${getTeacherLabel(a.responsibleEmail)}` : ''}
                                 </span>
                             </div>
                             <div className="flex items-center gap-2">
@@ -330,6 +410,33 @@ export default function ActivitiesPage() {
                                     />
                                     <span>สาย = ขาด</span>
                                 </label>
+                            </div>
+
+                            <div className="p-3.5 bg-gray-800 rounded-xl border border-gray-700 space-y-2.5 text-sm">
+                                <label className="flex items-center gap-2 cursor-pointer font-semibold text-amber-300">
+                                    <input
+                                        type="checkbox"
+                                        checked={editCheckAllClassrooms}
+                                        onChange={(e) => setEditCheckAllClassrooms(e.target.checked)}
+                                        className="w-4 h-4"
+                                    />
+                                    <span>ให้ครูผู้รับผิดชอบเช็คได้ทุกห้อง</span>
+                                </label>
+                                <div>
+                                    <label className="block text-xs text-gray-400 mb-1">เลือกครูผู้รับผิดชอบหลัก</label>
+                                    <select
+                                        value={editResponsibleEmail}
+                                        onChange={(e) => setEditResponsibleEmail(e.target.value)}
+                                        className="w-full p-2.5 bg-gray-900 rounded-lg border border-gray-700 outline-none focus:border-amber-500 text-xs"
+                                    >
+                                        <option value="">-- ไม่ระบุครูผู้รับผิดชอบเฉพาะ --</option>
+                                        {teachers.map(t => (
+                                            <option key={t.id} value={t.email}>
+                                                {t.name} ({t.email})
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
                             </div>
                         </div>
 
