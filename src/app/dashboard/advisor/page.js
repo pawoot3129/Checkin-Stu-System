@@ -2,7 +2,8 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { db } from '../../../lib/firebase';
-import { collection, getDocs, doc, getDoc } from 'firebase/firestore';
+import { getAuth, onAuthStateChanged } from 'firebase/auth';
+import { collection, getDocs, doc, getDoc, query, where } from 'firebase/firestore';
 
 export default function AdvisorPage() {
     const router = useRouter();
@@ -13,6 +14,39 @@ export default function AdvisorPage() {
     const [selectedYear, setSelectedYear] = useState('');
     const [selectedSemester, setSelectedSemester] = useState('');
     const [activeTab, setActiveTab] = useState('all');
+
+    const [currentUserEmail, setCurrentUserEmail] = useState('');
+    const [currentUserRole, setCurrentUserRole] = useState('');
+    const [authReady, setAuthReady] = useState(false);
+
+    useEffect(() => {
+        const auth = getAuth();
+        const unsubscribe = onAuthStateChanged(auth, async (user) => {
+            if (!user) {
+                router.push('/login');
+                return;
+            }
+            const emailLower = (user.email || '').trim().toLowerCase();
+            setCurrentUserEmail(emailLower);
+
+            try {
+                let role = '';
+                const byEmail = await getDocs(query(collection(db, "users"), where("email", "==", user.email)));
+                if (!byEmail.empty) {
+                    role = (byEmail.docs[0].data().role || '').trim().toLowerCase();
+                } else {
+                    const byUid = await getDocs(query(collection(db, "users"), where("uid", "==", user.uid)));
+                    if (!byUid.empty) role = (byUid.docs[0].data().role || '').trim().toLowerCase();
+                }
+                setCurrentUserRole(role);
+            } catch (err) {
+                console.warn("User role fetch skipped:", err);
+            } finally {
+                setAuthReady(true);
+            }
+        });
+        return () => unsubscribe();
+    }, [router]);
 
     useEffect(() => {
         const init = async () => {
@@ -25,12 +59,10 @@ export default function AdvisorPage() {
                     const sByYear = data.semestersByYear || {};
                     setSemestersByYear(sByYear);
 
-                    // ตั้งค่าปีการศึกษาล่าสุด (เอาตัวท้ายสุดหรือตัวแรกสุดตามโครงสร้าง array)
                     if (yList.length > 0) {
                         const latestYear = yList[yList.length - 1];
                         setSelectedYear(latestYear);
                         
-                        // ตั้งค่าภาคเรียนล่าสุดของปีนั้น
                         const sList = sByYear[latestYear] || [];
                         if (sList.length > 0) {
                             setSelectedSemester(sList[sList.length - 1]);
@@ -39,7 +71,7 @@ export default function AdvisorPage() {
                 }
 
                 const querySnapshot = await getDocs(collection(db, "activities"));
-                const data = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                const data = querySnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
                 setActivities(data);
             } catch (error) {
                 console.error("Error fetching data: ", error);
@@ -54,7 +86,17 @@ export default function AdvisorPage() {
         setSelectedSemester(sList.length > 0 ? sList[sList.length - 1] : '');
     };
 
+    const canCheckActivity = (act) => {
+        if (!act.checkAllClassrooms) return true;
+        if (!authReady) return false;
+        if (currentUserRole === 'admin') return true;
+        const responsible = (act.responsibleEmail || '').trim().toLowerCase();
+        if (!responsible) return false;
+        return Boolean(currentUserEmail) && currentUserEmail === responsible;
+    };
+
     const handleStartCheck = (act) => {
+        if (!canCheckActivity(act)) return;
         if (act.activityType === 'sub') {
             router.push(`/dashboard/advisor/sub-check/${act.id}`);
         } else {
@@ -138,25 +180,50 @@ export default function AdvisorPage() {
                 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
                     {filteredActivities.length > 0 ? (
-                        filteredActivities.map((act) => (
-                            <div key={act.id} className="bg-gray-900 p-4 rounded-2xl border border-gray-800 hover:border-indigo-500 transition-all flex flex-col justify-between mx-auto w-full max-w-[240px]">
-                                <div>
-                                    <div className="mb-2">
-                                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${act.activityType === 'sub' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'}`}>
-                                            {act.activityType === 'sub' ? '⚡ กิจกรรมย่อย' : '📌 กิจกรรมหลัก'}
-                                        </span>
-                                    </div>
-                                    <h2 className="text-sm font-bold mb-1 line-clamp-2">{act.activityName}</h2>
-                                    <p className="text-gray-500 text-[10px] mb-3">ปี {act.academicYear} | ภาค {act.semester}</p>
-                                </div>
-                                <button 
-                                    onClick={() => handleStartCheck(act)}
-                                    className={`w-full py-2 rounded-xl text-xs font-bold transition-all shadow-lg ${act.activityType === 'sub' ? 'bg-amber-600 hover:bg-amber-500 text-white' : 'bg-indigo-600 hover:bg-indigo-500 text-white'}`}
+                        filteredActivities.map((act) => {
+                            const allowed = canCheckActivity(act);
+                            return (
+                                <div
+                                    key={act.id}
+                                    className={`p-4 rounded-2xl border transition-all flex flex-col justify-between mx-auto w-full max-w-[240px] ${
+                                        allowed
+                                            ? 'bg-gray-900 border-gray-800 hover:border-indigo-500'
+                                            : 'bg-gray-950 border-gray-800/90 opacity-60'
+                                    }`}
                                 >
-                                    เริ่มเช็คชื่อ
-                                </button>
-                            </div>
-                        ))
+                                    <div>
+                                        <div className="mb-2 flex flex-wrap gap-1">
+                                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${act.activityType === 'sub' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'}`}>
+                                                {act.activityType === 'sub' ? '⚡ กิจกรรมย่อย' : '📌 กิจกรรมหลัก'}
+                                            </span>
+                                        </div>
+                                        <h2 className={`text-sm font-bold mb-1 line-clamp-2 ${allowed ? 'text-white' : 'text-gray-500'}`}>
+                                            {act.activityName}
+                                        </h2>
+                                        <p className="text-gray-500 text-[10px] mb-3">
+                                            ปี {act.academicYear} | ภาค {act.semester}
+                                        </p>
+                                    </div>
+
+                                    {allowed ? (
+                                        <button 
+                                            onClick={() => handleStartCheck(act)}
+                                            className={`w-full py-2 rounded-xl text-xs font-bold transition-all shadow-lg ${act.activityType === 'sub' ? 'bg-amber-600 hover:bg-amber-500 text-white' : 'bg-indigo-600 hover:bg-indigo-500 text-white'}`}
+                                        >
+                                            เริ่มเช็คชื่อ
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            disabled
+                                            className="w-full py-2 rounded-xl text-[11px] font-bold bg-zinc-800 text-zinc-400 border border-zinc-700 cursor-not-allowed"
+                                        >
+                                            🔒 ครูผู้รับผิดชอบเช็คทุกห้อง
+                                        </button>
+                                    )}
+                                </div>
+                            );
+                        })
                     ) : (
                         <div className="col-span-full py-12 text-center text-gray-500 bg-gray-900/50 rounded-2xl border border-gray-800">
                             ไม่พบกิจกรรมในภาคเรียนหรือหมวดหมู่ที่เลือก
