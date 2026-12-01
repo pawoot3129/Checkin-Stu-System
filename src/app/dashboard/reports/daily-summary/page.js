@@ -68,11 +68,16 @@ export default function DailySummaryPageFinal() {
                 holidayNoteFound = 'วันปิยมหาราช';
             }
 
-            let activityId = null;
+            // เก็บ ID ของกิจกรรมเข้าแถวทั้งหมด (รองรับทั้งภาคเรียนที่ 1 และภาคเรียนที่ 2)
+            let flagActivityIds = [];
             try {
                 const actSnap = await getDocs(collection(db, "activities"));
-                const activity = actSnap.docs.find(d => d.data().activityName?.includes("เข้าแถว"));
-                if (activity) activityId = activity.id;
+                flagActivityIds = actSnap.docs
+                    .filter(d => {
+                        const aName = String(d.data().activityName || '');
+                        return aName.includes("เข้าแถว") || aName.includes("หน้าเสาธง");
+                    })
+                    .map(d => d.id);
             } catch (err) {
                 console.warn("Activities query skipped:", err);
             }
@@ -82,7 +87,9 @@ export default function DailySummaryPageFinal() {
                 const attSnap = await getDocs(query(collection(db, "attendance"), where("date", "==", selectedDate)));
                 attSnap.docs.forEach(d => {
                     const data = d.data();
-                    const matchesActivity = activityId ? (!data.activityId || data.activityId === activityId) : true;
+                    const matchesActivity = flagActivityIds.length > 0
+                        ? (!data.activityId || flagActivityIds.includes(data.activityId))
+                        : true;
                     if (!matchesActivity) return;
 
                     attMap[data.studentId] = data.status;
