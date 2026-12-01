@@ -71,7 +71,7 @@ export default function DailySummaryPageFinal() {
             let activityId = null;
             try {
                 const actSnap = await getDocs(collection(db, "activities"));
-                const activity = actSnap.docs.find(d => d.data().activityName?.includes("กิจกรรมเข้าแถว"));
+                const activity = actSnap.docs.find(d => d.data().activityName?.includes("เข้าแถว"));
                 if (activity) activityId = activity.id;
             } catch (err) {
                 console.warn("Activities query skipped:", err);
@@ -101,21 +101,36 @@ export default function DailySummaryPageFinal() {
             }
 
             const summary = {};
+            const classAliasToLabel = {};
             try {
                 const classSnap = await getDocs(query(collection(db, "classrooms"), orderBy("className")));
                 classSnap.docs.forEach(d => {
-                    const c = `${d.data().className} ${d.data().department || ''}`.trim();
-                    summary[c] = { 
+                    const rawName = String(d.data().className || '').trim();
+                    const dept = String(d.data().department || '').trim();
+                    const fullLabel = `${rawName} ${dept}`.trim() || d.id;
+                    summary[fullLabel] = { 
                         totalM: 0, totalF: 0, totalSum: 0, 
                         presentM: 0, presentF: 0, presentSum: 0, 
                         leaveM: 0, leaveF: 0, leaveSum: 0, 
                         absentM: 0, absentF: 0, absentSum: 0,
                         isInternshipOrDual: false
                     };
+                    classAliasToLabel[d.id.trim()] = fullLabel;
+                    if (rawName) classAliasToLabel[rawName] = fullLabel;
+                    classAliasToLabel[fullLabel] = fullLabel;
                 });
             } catch (err) {
                 console.warn("Classrooms query skipped:", err);
             }
+
+            const resolveClassLabel = (rawClassId) => {
+                const trimmed = String(rawClassId || '').trim();
+                if (!trimmed) return '';
+                if (classAliasToLabel[trimmed]) return classAliasToLabel[trimmed];
+                if (summary[trimmed]) return trimmed;
+                const matchedKey = Object.keys(summary).find(k => k.startsWith(trimmed + ' ') || trimmed.startsWith(k + ' '));
+                return matchedKey || trimmed;
+            };
 
             try {
                 const studSnap = await getDocs(collection(db, "students"));
@@ -124,8 +139,10 @@ export default function DailySummaryPageFinal() {
                 studSnap.docs.forEach(doc => {
                     const student = doc.data();
                     if (student.status === "จำหน่าย" || !student.classId) return;
-                    if (!summary[student.classId]) {
-                        summary[student.classId] = {
+                    const label = resolveClassLabel(student.classId);
+                    if (!label) return;
+                    if (!summary[label]) {
+                        summary[label] = {
                             totalM: 0, totalF: 0, totalSum: 0,
                             presentM: 0, presentF: 0, presentSum: 0,
                             leaveM: 0, leaveF: 0, leaveSum: 0,
@@ -134,8 +151,8 @@ export default function DailySummaryPageFinal() {
                         };
                     }
                     const status = attMap[doc.id];
-                    if (!classStatuses[student.classId]) classStatuses[student.classId] = [];
-                    if (status) classStatuses[student.classId].push(status);
+                    if (!classStatuses[label]) classStatuses[label] = [];
+                    if (status) classStatuses[label].push(status);
                 });
 
                 Object.keys(summary).forEach(className => {
@@ -149,10 +166,11 @@ export default function DailySummaryPageFinal() {
 
                 studSnap.docs.forEach(doc => {
                     const student = doc.data();
-                    if (student.status === "จำหน่าย" || !summary[student.classId]) return;
+                    const label = resolveClassLabel(student.classId);
+                    if (student.status === "จำหน่าย" || !label || !summary[label]) return;
                     const isMale = (student.gender || 'ชาย') === 'ชาย';
                     const status = attMap[doc.id];
-                    const data = summary[student.classId];
+                    const data = summary[label];
                     
                     if (isMale) data.totalM++; else data.totalF++;
                     data.totalSum++;
@@ -165,13 +183,13 @@ export default function DailySummaryPageFinal() {
                         if (isMale) data.presentM++; else data.presentF++;
                         data.presentSum++;
                     } else if (status) {
-                        if (['มา', 'สาย', 'ลาครึ่งวัน', 'ฝึกงาน', 'ทวิภาคี'].includes(status)) {
+                        if (['มา', 'สาย', 'ลาครึ่งวัน', 'ฝึกงาน', 'ทวิภาคี', 'เข้าร่วม'].includes(status)) {
                             if (isMale) data.presentM++; else data.presentF++;
                             data.presentSum++;
                         } else if (status.includes('ลา') || status === 'ลาเต็ม' || status === 'ลาทั้งวัน') {
                             if (isMale) data.leaveM++; else data.leaveF++;
                             data.leaveSum++;
-                        } else if (status === 'ขาด') {
+                        } else if (['ขาด', 'ไม่เข้าร่วม'].includes(status)) {
                             if (isMale) data.absentM++; else data.absentF++;
                             data.absentSum++;
                         }
